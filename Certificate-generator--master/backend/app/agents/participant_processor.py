@@ -1,19 +1,20 @@
 """
-LangGraph Agent for Participant Processing Automation with Groq LLM
+LangGraph Agent for Participant Processing Automation with Gemini LLM
 Handles: Excel parsing, data cleaning, duplicate detection, email dispatch
-Enhanced with AI-powered data validation and error correction
 """
 
 from typing import TypedDict, List, Dict, Any
 from langgraph.graph import StateGraph, END
-from langchain_groq import ChatGroq
-from langchain.schema import HumanMessage, SystemMessage
+import google.generativeai as genai
 import pandas as pd
 from datetime import datetime
 import re
 from app.config import get_settings
 
 settings = get_settings()
+
+if settings.gemini_api_key:
+    genai.configure(api_key=settings.gemini_api_key)
 
 class ParticipantState(TypedDict):
     """State for participant processing workflow"""
@@ -32,15 +33,16 @@ class ParticipantState(TypedDict):
     processing_summary: str
 
 class AIParticipantProcessor:
-    """Enhanced LangGraph workflow with Groq LLM for intelligent processing"""
-    
+    """LangGraph workflow with Gemini LLM for intelligent processing"""
+
     def __init__(self):
-        self.llm = ChatGroq(
-            groq_api_key=settings.groq_api_key,
-            model_name=settings.groq_model,
-            temperature=0.1
-        )
+        self.model = genai.GenerativeModel(settings.gemini_model) if settings.gemini_api_key else None
         self.workflow = self._build_workflow()
+
+    def _generate(self, prompt: str) -> str:
+        if not self.model:
+            return "AI unavailable"
+        return self.model.generate_content(prompt).text
     
     def _build_workflow(self) -> StateGraph:
         """Build the AI-enhanced processing workflow graph"""
@@ -93,46 +95,21 @@ class AIParticipantProcessor:
         return state
     
     async def ai_data_analysis(self, state: ParticipantState) -> ParticipantState:
-        """Use Groq LLM to analyze data quality and suggest improvements"""
+        """Use Gemini to analyze data quality"""
         try:
-            # Prepare data sample for AI analysis
-            sample_data = state["raw_data"][:10]  # First 10 rows for analysis
-            
-            system_prompt = """You are an expert data analyst for certificate generation systems. 
-            Analyze the participant data and provide insights on:
-            1. Data quality issues
-            2. Common formatting problems
-            3. Potential duplicate patterns
-            4. Suggestions for data cleaning
-            
-            Respond with actionable insights in JSON format."""
-            
-            human_prompt = f"""
-            Analyze this participant data for a certificate generation system:
-            
-            Sample Data: {sample_data}
-            Total Rows: {len(state["raw_data"])}
-            
-            Provide analysis and suggestions for data cleaning.
-            """
-            
-            messages = [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=human_prompt)
-            ]
-            
-            response = await self.llm.ainvoke(messages)
-            
-            # Extract AI suggestions
-            ai_analysis = response.content
+            sample_data = state["raw_data"][:10]
+            prompt = f"""Analyze this participant data for a certificate system.
+Identify data quality issues, formatting problems, and cleaning suggestions.
+
+Sample Data: {sample_data}
+Total Rows: {len(state["raw_data"])}"""
+
+            ai_analysis = self._generate(prompt)
             state["ai_suggestions"] = [ai_analysis]
             state["status"] = "ai_analyzed"
-            
         except Exception as e:
             state["errors"].append(f"AI analysis error: {str(e)}")
-            # Continue without AI analysis
             state["ai_suggestions"] = ["AI analysis unavailable"]
-        
         return state
     
     async def clean_data(self, state: ParticipantState) -> ParticipantState:
@@ -211,39 +188,17 @@ class AIParticipantProcessor:
         try:
             if not state["valid_participants"]:
                 return state
-            
-            system_prompt = """You are a quality assurance expert for certificate systems.
-            Review the final participant data and flag any potential issues.
-            Focus on: email patterns, name formatting, potential fraud indicators.
-            Respond with 'APPROVED' or list specific concerns."""
-            
-            sample_participants = state["valid_participants"][:5]
-            human_prompt = f"""
-            Final quality check for {len(state["valid_participants"])} participants:
-            
-            Sample: {sample_participants}
-            Duplicates found: {len(state["duplicates"])}
-            Errors encountered: {len(state["errors"])}
-            
-            Should this batch be approved for processing?
-            """
-            
-            messages = [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=human_prompt)
-            ]
-            
-            response = await self.llm.ainvoke(messages)
-            quality_check = response.content
-            
-            if "APPROVED" not in quality_check.upper():
-                state["errors"].append(f"AI Quality Check: {quality_check}")
-            
+            prompt = f"""Quality check for {len(state["valid_participants"])} participants.
+Sample: {state["valid_participants"][:5]}
+Duplicates: {len(state["duplicates"])}, Errors: {len(state["errors"])}
+Reply with APPROVED or list concerns."""
+
+            result = self._generate(prompt)
+            if "APPROVED" not in result.upper():
+                state["errors"].append(f"AI Quality Check: {result}")
             state["status"] = "quality_checked"
-            
         except Exception as e:
             state["errors"].append(f"AI quality check error: {str(e)}")
-        
         return state
     
     async def insert_to_db(self, state: ParticipantState) -> ParticipantState:
@@ -325,33 +280,12 @@ class AIParticipantProcessor:
     async def generate_summary(self, state: ParticipantState) -> ParticipantState:
         """Generate AI-powered processing summary"""
         try:
-            system_prompt = """You are a data processing analyst. Generate a concise, professional summary 
-            of the participant processing results. Include key metrics and any important insights."""
-            
-            human_prompt = f"""
-            Generate a processing summary for:
-            
-            Event: {state["event_name"]}
-            Total rows processed: {len(state.get("raw_data", []))}
-            Valid participants: {len(state["valid_participants"])}
-            Duplicates: {len(state["duplicates"])}
-            Errors: {len(state["errors"])}
-            Emails sent: {state["status"].split('_')[-1] if 'emails_sent' in state["status"] else '0'}
-            
-            AI Suggestions: {state.get("ai_suggestions", [])}
-            
-            Create a professional summary for the admin dashboard.
-            """
-            
-            messages = [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=human_prompt)
-            ]
-            
-            response = await self.llm.ainvoke(messages)
-            state["processing_summary"] = response.content
-            
-        except Exception as e:
+            prompt = f"""Generate a professional summary for an admin dashboard.
+Event: {state["event_name"]}
+Total rows: {len(state.get("raw_data", []))}
+Valid: {len(state["valid_participants"])}, Duplicates: {len(state["duplicates"])}, Errors: {len(state["errors"])}"""
+            state["processing_summary"] = self._generate(prompt)
+        except Exception:
             state["processing_summary"] = f"Processing completed with {len(state['valid_participants'])} participants added."
         
         # Create processing log

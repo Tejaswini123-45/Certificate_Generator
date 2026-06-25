@@ -1,24 +1,25 @@
 from pydantic_settings import BaseSettings
 from functools import lru_cache
+from typing import Optional
 
 class Settings(BaseSettings):
     # MongoDB Atlas
-    mongodb_url: str
+    mongodb_url: Optional[str] = None
     database_name: str = "certflow_ai"
     
     # JWT
-    secret_key: str
+    secret_key: str = "dev-secret-key-change-in-production"
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
     
     # AgentMail API
-    agentmail_api_key: str
-    agentmail_from_email: str
+    agentmail_api_key: Optional[str] = None
+    agentmail_from_email: Optional[str] = "noreply@certflow.ai"
     agentmail_from_name: str = "CertFlow AI"
     
-    # Groq LLM API
-    groq_api_key: str
-    groq_model: str = "llama-3.1-70b-versatile"
+    # Gemini LLM API
+    gemini_api_key: Optional[str] = None
+    gemini_model: str = "gemini-1.5-flash"
     
     # App URLs
     frontend_url: str = "http://localhost:5173"
